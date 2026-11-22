@@ -187,6 +187,7 @@ found <a href="https://github.com/fuzztheplanet/fuzztheplanet.github.io">here</a
 <pre id="layout" class="example">
 - ~/org/blog/
   - .github/
+    - dependabot.yml
     - workflows/
       - static.yml
   - static/
@@ -264,6 +265,7 @@ a title, a date, a template and a table of content. There is also a custom
 </span><span class="org-org-document-info-keyword">#+DATE:</span> <span class="org-org-document-info">[2025-05-25 Sun]
 </span><span class="org-org-meta-line">#+INCLUDE: ../../templates/post.org</span>
 
+<span class="org-org-meta-line">#+attr_html: :id post-preview</span>
 <span class="org-org-block-begin-line">#+begin_preview
 </span>I describe <span class="org-italic">/yet-another-simple-publishing-setup/</span> for a static website using
 Emacs's <span class="org-org-link"><a href="https://orgmode.org/">Org mode</a></span>. While there are plenty of resources on the topic available
@@ -360,7 +362,7 @@ into <i>org-publish</i> which will take care of producing the corresponding webs
 The file has grown to a bit under 600 lines, but most of it is plain
 configuration and publishing rules; only a handful of functions really need a
 word of explanation, and those are the ones reproduced along the way. I started
-with the two below. They generate a "preview" of each post, visible in the
+with the ones below. They generate a "preview" of each post, visible in the
 <a href="./index.html">list of all posts</a>, and prepend a formatted timestamp of when the post was first
 added &ndash; a custom macro takes care of the formatting. The content of the
 "preview" is whatever sits between the custom <code>#+begin_preview</code> and
@@ -375,7 +377,6 @@ added &ndash; a custom macro takes care of the formatting. The content of the
    before and after paragraphs. Return an empty string when '</span><span class="org-doc"><span class="org-constant">file</span></span><span class="org-doc">' has
    no such block."</span>
   (<span class="org-keyword">with-temp-buffer</span>
-    (message file)
     (insert-file-contents file)
     (goto-char (point-min))
     (<span class="org-keyword">let*</span> ((beg (<span class="org-keyword">and</span> (re-search-forward <span class="org-string">"^#\\+begin_preview$"</span> nil t)
@@ -384,8 +385,15 @@ added &ndash; a custom macro takes care of the formatting. The content of the
                      (re-search-forward <span class="org-string">"^#\\+end_preview$"</span> nil t)
                      (match-beginning 0))))
       (<span class="org-keyword">if</span> end
-          (replace-regexp-in-string <span class="org-string">"\n"</span> <span class="org-string">" "</span> (buffer-substring beg end))
+          (string-trim
+           (replace-regexp-in-string <span class="org-string">"\n"</span> <span class="org-string">" "</span> (buffer-substring beg end)))
         <span class="org-string">""</span>))))
+
+
+<span class="org-comment-delimiter">;; </span><span class="org-comment">Sitemap entries are relative to their project's :base-directory.
+</span>(<span class="org-keyword">defun</span> <span class="org-function-name">skw-blog/entry-file</span> (entry project)
+  <span class="org-doc">"Return the absolute file name of sitemap '</span><span class="org-doc"><span class="org-constant">entry</span></span><span class="org-doc">' in org-publish '</span><span class="org-doc"><span class="org-constant">project</span></span><span class="org-doc">'."</span>
+  (expand-file-name entry (org-publish-property <span class="org-builtin">:base-directory</span> project)))
 
 
 <span class="org-comment-delimiter">;; </span><span class="org-comment">Format list of blog post for the sitemap / index
@@ -405,8 +413,8 @@ added &ndash; a custom macro takes care of the formatting. The content of the
   <span class="org-doc">"Format '</span><span class="org-doc"><span class="org-constant">entry</span></span><span class="org-doc">' in org-publish '</span><span class="org-doc"><span class="org-constant">project</span></span><span class="org-doc">' sitemap to include a timestamp
    and preview ('</span><span class="org-doc"><span class="org-constant">begin/end_preview</span></span><span class="org-doc">' tag)."</span>
   (<span class="org-keyword">let</span> ((entry-title (org-publish-find-title entry project))
-        (preview (skw-blog/get-preview (concat (skw-blog/get-root-directory) <span class="org-string">"src/posts/"</span> entry)))) <span class="org-comment-delimiter">;; </span><span class="org-comment">dirty
-</span>    (<span class="org-keyword">if</span> (= (length entry-title) 0)
+        (preview (skw-blog/get-preview (skw-blog/entry-file entry project))))
+    (<span class="org-keyword">if</span> (= (length entry-title) 0)
         (format <span class="org-string">"*%s*"</span> entry)
       (format <span class="org-string">"{{{timestamp(%s)}}}: [[file:%s][%s]]\n
 %s"</span>
@@ -426,7 +434,9 @@ added &ndash; a custom macro takes care of the formatting. The content of the
 <p>
 The <code>preview</code> block itself is optional. When a file does not have one, both
 searches are allowed to fail and <code>skw-blog/get-preview</code> simply hands back an
-empty string.
+empty string. Sitemap entries come in as file names relative to the project's
+<code>:base-directory</code>, which <code>skw-blog/entry-file</code> turns into the absolute path the
+preview is read from.
 </p>
 
 <p>
@@ -435,7 +445,8 @@ The site header lives in <b>templates/header.html</b>, whose path is held by
 the HTML preamble. Rather than serving the same markup everywhere, a small
 function marks the navigation entry matching the page being exported with
 <code>aria-current</code> so that the current section can be styled (and announced by
-screen readers).
+screen readers). It matches on the path the page is served at, as computed by
+<code>skw-blog/page-path</code> (<a href="#page-metadata">further down</a>), rather than on the file name.
 </p>
 
 <div class="org-src-container">
@@ -449,13 +460,15 @@ screen readers).
   (skw-blog/get-file-content skw-blog/header-file))
 
 (<span class="org-keyword">defun</span> <span class="org-function-name">skw-blog/nav-href-for</span> (input-file)
-  <span class="org-doc">"Return the header nav href matching '</span><span class="org-doc"><span class="org-constant">input-file</span></span><span class="org-doc">', or nil when none does."</span>
-  (<span class="org-keyword">let</span> ((f (<span class="org-keyword">or</span> input-file <span class="org-string">""</span>)))
-    (<span class="org-keyword">cond</span> ((string-match-p <span class="org-string">"/posts/"</span> f)        <span class="org-string">"/posts/"</span>)
-          ((string-match-p <span class="org-string">"/notes/"</span> f)        <span class="org-string">"/notes/"</span>)
-          ((string-match-p <span class="org-string">"links\\.org\\'"</span> f) <span class="org-string">"/links.html"</span>)
-          ((string-match-p <span class="org-string">"now\\.org\\'"</span> f)   <span class="org-string">"/now.html"</span>)
-          ((string-match-p <span class="org-string">"about\\.org\\'"</span> f) <span class="org-string">"/about.html"</span>))))
+  <span class="org-doc">"Return the header nav href matching '</span><span class="org-doc"><span class="org-constant">input-file</span></span><span class="org-doc">', or nil when none does.
+The match is made on the path the page is served at rather than on the file
+name: an absolute file name also carries whatever sits above the repository,
+so a checkout living under a directory called posts/ or notes/ would light up
+that entry on every single page."</span>
+  (<span class="org-keyword">let</span> ((path (<span class="org-keyword">if</span> input-file (skw-blog/page-path input-file) <span class="org-string">""</span>)))
+    (<span class="org-keyword">cond</span> ((string-prefix-p <span class="org-string">"/posts/"</span> path) <span class="org-string">"/posts/"</span>)
+          ((string-prefix-p <span class="org-string">"/notes/"</span> path) <span class="org-string">"/notes/"</span>)
+          ((member path '(<span class="org-string">"/links.html"</span> <span class="org-string">"/now.html"</span> <span class="org-string">"/about.html"</span>)) path))))
 
 (<span class="org-keyword">defun</span> <span class="org-function-name">skw-blog/html-preamble</span> (info)
   <span class="org-doc">"Return the site header, marking the nav entry for the page being exported."</span>
@@ -592,7 +605,7 @@ sources under <b>src/</b>, while <b>website-static</b> takes care of everything 
 <label class="org-src-name"><span class="listing-number">Listing 10: </span>publish-website.el</label><pre class="src src-emacs-lisp"><code><span class="org-comment-delimiter">;; </span><span class="org-comment">Attachment files
 </span>(<span class="org-string">"website-files"</span>
  <span class="org-builtin">:base-directory</span> ,skw-blog/srcdir
- <span class="org-builtin">:base-extension</span> <span class="org-string">"css</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">txt</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">jpg</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">gif</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">png"</span>
+ <span class="org-builtin">:base-extension</span> <span class="org-string">"css</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">txt</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">jpg</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">jpeg</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">gif</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">png</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">svg</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">webp</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">|</span></span><span class="org-string">pdf"</span>
  <span class="org-builtin">:publishing-directory</span> ,skw-blog/outdir
  <span class="org-builtin">:publishing-function</span> org-publish-attachment
  <span class="org-builtin">:recursive</span> t)
@@ -637,7 +650,7 @@ Let's use <b>make</b> to avoid building and managing the website by hand.
 <span class="org-variable-name">WS_CMD</span>=python -m http.server 12345 --bind localhost --directory $(<span class="org-variable-name">OUT_DIR</span>)
 
 <span class="org-makefile-targets">all</span>:
-        rm -rf .cache www
+        rm -rf .cache $(<span class="org-variable-name">OUT_DIR</span>)
         emacs -Q --batch --load $(<span class="org-variable-name">PUBLISH_FILE</span>) --eval $(<span class="org-variable-name">PUBLISH_FUNC</span>)
         rm -rf .cache
 
@@ -645,9 +658,13 @@ Let's use <b>make</b> to avoid building and managing the website by hand.
         git commit
         git push -u origin main
 
-<span class="org-makefile-targets">update</span>:
+<span class="org-comment-delimiter"># </span><span class="org-comment">Stages every change to a tracked file, plus whatever is new in the directories
+</span><span class="org-comment-delimiter"># </span><span class="org-comment">the site is made of. A stray untracked file anywhere else is left alone and
+</span><span class="org-comment-delimiter"># </span><span class="org-comment">shows up in the status below instead of slipping into the commit.
+</span><span class="org-makefile-targets">update</span>:
         make all
-        git add .
+        git add -u
+        git add src static templates $(<span class="org-variable-name">OUT_DIR</span>)
         git status
 
 <span class="org-makefile-targets">run</span>:
@@ -688,24 +705,31 @@ permissions:
   pages: write
   id-token: write
 
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
 jobs:
   deploy:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
+    # Actions are pinned to a commit: a tag can be moved to different code after
+    # the fact, a commit cannot. Dependabot keeps the pins and the version
+    # comments current, see .github/dependabot.yml.
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: 'www'
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 </code></pre>
 </div>
 
@@ -721,7 +745,15 @@ rebuild, so <code>org-export-time-stamp-file</code> is set to <code>nil</code> i
 
 <p>
 The <code>permissions:</code> block is not optional either: without <code>pages: write</code> and
-<code>id-token: write</code>, <code>actions/deploy-pages</code> fails outright.
+<code>id-token: write</code>, <code>actions/deploy-pages</code> fails outright. The <code>concurrency</code>
+group lets a single deployment run at a time.
+</p>
+
+<p>
+Every action is pinned to a commit hash rather than to a tag, since a tag can be
+moved to different code after the fact. Keeping the pins current by hand would
+get old quickly, so <b>.github/dependabot.yml</b> opens a weekly pull request that
+bumps them along with their version comments.
 </p>
 
 <p>
@@ -800,6 +832,8 @@ guarantees they stay in step.
 <span class="org-variable-name">MATHJAX_VERSION</span>=4.1.3
 <span class="org-variable-name">MATHJAX_FONT</span>=mathjax-modern
 <span class="org-variable-name">MATHJAX_FONT_VERSION</span>=$(<span class="org-variable-name">MATHJAX_VERSION</span>)
+<span class="org-comment-delimiter"># </span><span class="org-comment">Speech locales kept for the screen-reader output. 'base' is mandatory.
+</span><span class="org-variable-name">MATHJAX_LOCALES</span>=base en
 <span class="org-variable-name">NPM</span>=https://registry.npmjs.org
 <span class="org-variable-name">TMP</span>=$(<span class="org-variable-name">MATHJAX_DIR</span>).tmp
 
@@ -866,16 +900,43 @@ converted to XML. The description field of each item is the content of the
 
 <div class="org-src-container">
 <label class="org-src-name"><span class="listing-number">Listing 16: </span>publish-website.el</label><pre class="src src-emacs-lisp"><code><span class="org-comment-delimiter">;; </span><span class="org-comment">RSS feed generation
-</span>(<span class="org-keyword">defun</span> <span class="org-function-name">skw-blog/publish-to-rss</span> (plist filename dir)
+</span>(<span class="org-keyword">defun</span> <span class="org-function-name">skw-blog/fix-rss-feed</span> (rss-file)
+  <span class="org-doc">"Rewrite '</span><span class="org-doc"><span class="org-constant">rss-file</span></span><span class="org-doc">' in place to fix two ox-rss habits.
+The channel &lt;pubDate&gt; and &lt;lastBuildDate&gt; default to the build time, which
+dirtied the committed rss.xml on every rebuild even when no post changed;
+both become the newest item's date instead. And &lt;guid&gt; carries the item's
+permalink, so its isPermaLink attribute should say so."</span>
+  (<span class="org-keyword">with-temp-file</span> rss-file
+    (insert-file-contents rss-file)
+    <span class="org-comment-delimiter">;; </span><span class="org-comment">Occurrence #1 of &lt;pubDate&gt; is the channel's own, occurrence #2 belongs
+</span>    <span class="org-comment-delimiter">;; </span><span class="org-comment">to the first -- newest -- item. An empty feed keeps the build time.
+</span>    (goto-char (point-min))
+    (<span class="org-keyword">when</span> (re-search-forward <span class="org-string">"&lt;pubDate&gt;</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">(</span></span><span class="org-string">.*</span><span class="org-string"><span class="org-regexp-grouping-backslash">\\</span></span><span class="org-string"><span class="org-regexp-grouping-construct">)</span></span><span class="org-string">&lt;/pubDate&gt;"</span> nil t 2)
+      (<span class="org-keyword">let</span> ((latest (match-string 1)))
+        (goto-char (point-min))
+        (re-search-forward <span class="org-string">"&lt;pubDate&gt;.*&lt;/pubDate&gt;"</span>)
+        (replace-match (concat <span class="org-string">"&lt;pubDate&gt;"</span> latest <span class="org-string">"&lt;/pubDate&gt;"</span>) t t)
+        (goto-char (point-min))
+        (<span class="org-keyword">when</span> (re-search-forward <span class="org-string">"&lt;lastBuildDate&gt;.*&lt;/lastBuildDate&gt;"</span> nil t)
+          (replace-match (concat <span class="org-string">"&lt;lastBuildDate&gt;"</span> latest <span class="org-string">"&lt;/lastBuildDate&gt;"</span>)
+                         t t))))
+    (goto-char (point-min))
+    (<span class="org-keyword">while</span> (search-forward <span class="org-string">"&lt;guid isPermaLink=\"false\"&gt;"</span> nil t)
+      (replace-match <span class="org-string">"&lt;guid isPermaLink=\"true\"&gt;"</span> t t))))
+
+(<span class="org-keyword">defun</span> <span class="org-function-name">skw-blog/publish-to-rss</span> (plist filename dir)
   <span class="org-doc">"Publish '</span><span class="org-doc"><span class="org-constant">plist</span></span><span class="org-doc">' when '</span><span class="org-doc"><span class="org-constant">filename</span></span><span class="org-doc">' corresponds to RSS feed Org-file to '</span><span class="org-doc"><span class="org-constant">dir</span></span><span class="org-doc">'."</span>
   (<span class="org-keyword">if</span> (equal skw-blog/rss-filename (file-name-nondirectory filename))
       <span class="org-comment-delimiter">;; </span><span class="org-comment">Not `</span><span class="org-comment"><span class="org-constant">org-rss-publish-to-rss</span></span><span class="org-comment">': it stamps a random :ID: on every headline
 </span>      <span class="org-comment-delimiter">;; </span><span class="org-comment">of rss.org and writes it back, so a plain "make all" dirties the source
 </span>      <span class="org-comment-delimiter">;; </span><span class="org-comment">tree for nothing -- &lt;guid&gt; is the permalink here anyway.
-</span>      (org-publish-org-to 'rss filename
-                          (concat <span class="org-string">"."</span> (<span class="org-keyword">or</span> (plist-get plist <span class="org-builtin">:rss-extension</span>)
-                                          org-rss-extension))
-                          plist dir)))
+</span>      (<span class="org-keyword">let</span> ((output (org-publish-org-to 'rss filename
+                                        (concat <span class="org-string">"."</span> (<span class="org-keyword">or</span> (plist-get plist <span class="org-builtin">:rss-extension</span>)
+                                                        org-rss-extension))
+                                        plist dir)))
+        (<span class="org-keyword">when</span> output
+          (skw-blog/fix-rss-feed output))
+        output)))
 
 (<span class="org-keyword">defun</span> <span class="org-function-name">skw-blog/format-rss-feed</span> (title list)
   <span class="org-doc">"Generate a sitemap of posts that will be exported as an RSS feed. '</span><span class="org-doc"><span class="org-constant">title</span></span><span class="org-doc">' is
@@ -888,7 +949,7 @@ title of the RSS feed and '</span><span class="org-doc"><span class="org-constan
          (link (concat (file-name-sans-extension entry) <span class="org-string">".html"</span>))
          (pubdate (format-time-string (car org-time-stamp-formats)
                                       (org-publish-find-date entry project)))
-         (preview (skw-blog/get-preview (concat (skw-blog/get-root-directory) <span class="org-string">"src/posts/"</span> entry))))
+         (preview (skw-blog/get-preview (skw-blog/entry-file entry project))))
 
     (format <span class="org-string">"%s
 :properties:
@@ -909,6 +970,15 @@ every time and the file shows up as modified after every <code>make</code> &ndas
 never even reach the feed, since <code>org-rss-use-entry-url-as-guid</code> is <code>t</code> and the
 <code>&lt;guid&gt;</code> is simply the post permalink. Calling the exporter directly skips the
 whole dance and leaves the source tree alone.
+</p>
+
+<p>
+The exported feed still needs a touch-up, which <code>skw-blog/fix-rss-feed</code> applies
+right after the export. <i>ox-rss</i> dates the channel's <code>&lt;pubDate&gt;</code> and
+<code>&lt;lastBuildDate&gt;</code> with the build time, so the committed <b>rss.xml</b> changed on
+every rebuild even when no post had. Both now carry the date of the newest item
+instead. And since <code>&lt;guid&gt;</code> holds the permalink, its <code>isPermaLink</code> attribute is
+switched to <code>true</code>.
 </p>
 
 <p>
@@ -1161,8 +1231,14 @@ explanation and setup, with Org-file pre-processing before publishing.</li>
 </p>
 
 <p>
-<b>Edit</b> <span class="timestamp-wrapper"><span class="timestamp">[2026-08-21 Fri]</span></span>: Document the SEO files, the page metadata and the
- heading anchors, and resync the excerpts with the source files.
+<b>Edit</b> <span class="timestamp-wrapper"><span class="timestamp">[2026-08-21 Fri]</span></span>: Document the page metadata and the heading anchors,
+ and resync the excerpts with the source files.
+</p>
+
+<p>
+<b>Edit</b> <span class="timestamp-wrapper"><span class="timestamp">[2026-11-22 Sun]</span></span>: Resync the excerpts with the source files again
+ (preview and navigation helpers, RSS feed clean-up, Makefile, GitHub workflow
+ and Dependabot).
 </p>
 </div>
 </div>
